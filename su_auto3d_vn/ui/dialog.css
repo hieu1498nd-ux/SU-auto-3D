@@ -245,6 +245,11 @@ body {
   font-weight: 600;
 }
 
+.raster-mode-select {
+  width: auto;
+  min-width: 215px;
+}
+
 .band {
   padding: 12px 14px;
   border-bottom: 1px solid var(--border-subtle);

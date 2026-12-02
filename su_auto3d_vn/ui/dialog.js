@@ -55,6 +55,7 @@
       mmPerPx: 10,
       calibrating: false,
       calPoints: [],
+      lastDistPx: 0,
       polygons: []
     }
   };
@@ -99,8 +100,10 @@
     btnCalibrate: document.getElementById('btn-calibrate'),
     rasterKnownMm: document.getElementById('raster-known-mm'),
     rasterMmPerPx: document.getElementById('raster-mm-per-px'),
+    rasterMode: document.getElementById('raster-mode'),
     rasterThreshold: document.getElementById('raster-threshold'),
     rasterThresholdVal: document.getElementById('raster-threshold-val'),
+    rasterDenoiseLabel: document.getElementById('raster-denoise-label'),
     rasterDenoise: document.getElementById('raster-denoise'),
     rasterDenoiseVal: document.getElementById('raster-denoise-val'),
     rasterHeight: document.getElementById('raster-height'),
@@ -119,9 +122,23 @@
       } else {
         window.sketchup[action](arg);
       }
-      return true;
+      return 'ok';
     }
-    return false;
+    if (window.sketchup) {
+      return 'stale_ruby';
+    }
+    return 'no_sketchup';
+  }
+
+  function showBridgeError(status, fallbackMsg) {
+    if (status === 'stale_ruby') {
+      showFeedback(
+        'error',
+        'Plugin vừa được cập nhật khi SketchUp đang mở nên chưa nạp bản mới. Hãy đóng hoàn toàn SketchUp 2022 Pro rồi mở lại.'
+      );
+      return;
+    }
+    showFeedback('warn', fallbackMsg);
   }
 
   function showFeedback(kind, message) {
@@ -397,18 +414,44 @@
     updateRasterStats();
   }
 
+  function syncRasterSliderForMode() {
+    var mode = els.rasterMode.value;
+    if (mode === 'cad_outline') {
+      els.rasterDenoiseLabel.textContent = 'Bề rộng tường đôi tối đa';
+      els.rasterDenoise.min = '4';
+      els.rasterDenoise.max = '28';
+      els.rasterDenoise.value = '16';
+      els.rasterDenoiseVal.textContent = '16 px';
+    } else if (mode === 'single_line') {
+      els.rasterDenoiseLabel.textContent = 'Độ dày tạo nét tường';
+      els.rasterDenoise.min = '1';
+      els.rasterDenoise.max = '6';
+      els.rasterDenoise.value = '2';
+      els.rasterDenoiseVal.textContent = '2 px';
+    } else {
+      els.rasterDenoiseLabel.textContent = 'Khử chữ và nét mảnh';
+      els.rasterDenoise.min = '0';
+      els.rasterDenoise.max = '5';
+      els.rasterDenoise.value = '2';
+      els.rasterDenoiseVal.textContent = '2 px';
+    }
+  }
+
   function analyzeRaster() {
     var r = state.raster;
     if (!r.loaded || !r.workRgba || !window.Auto3DVectorizer) return;
 
-    var threshold = Number(els.rasterThreshold.value) || 155;
-    var denoise = Number(els.rasterDenoise.value) || 0;
+    var mode = els.rasterMode.value || 'cad_outline';
+    var threshold = Number(els.rasterThreshold.value) || 175;
+    var sliderVal = Number(els.rasterDenoise.value) || 0;
     var ortho = els.rasterOrtho.checked;
     var scaleToOrig = r.origW / r.workW;
 
     r.polygons = window.Auto3DVectorizer.extractWallPolygons(r.workRgba, r.workW, r.workH, {
+      mode: mode,
       threshold: threshold,
-      denoiseRadius: denoise,
+      denoiseRadius: sliderVal,
+      maxWallPx: sliderVal,
       minAreaPx: 45,
       simplifyEps: 2.0,
       orthoSnap: ortho,
@@ -530,6 +573,7 @@
       r.img = img;
       r.origW = img.naturalWidth || img.width;
       r.origH = img.naturalHeight || img.height;
+      r.lastDistPx = 0;
 
       // Downsample onto an offscreen analysis canvas to keep vectorization fast.
       var scale = Math.min(1, MAX_WORK_DIM / Math.max(r.origW, r.origH, 1));
@@ -618,14 +662,16 @@
       if (distPx < 5) {
         showFeedback('warn', 'Hai điểm đo quá gần nhau. Hãy chọn 2 điểm cách xa nhau hơn để tỉ lệ chính xác.');
         r.calPoints = [];
+        r.lastDistPx = 0;
       } else {
+        r.lastDistPx = distPx;
         r.mmPerPx = Math.round((knownMm / distPx) * 1000) / 1000;
         els.rasterMmPerPx.value = String(r.mmPerPx);
         r.calibrating = false;
         els.btnCalibrate.classList.remove('is-active-tool');
         els.btnCalibrate.textContent = 'Đo 2 điểm đặt tỉ lệ';
         els.rasterCanvas.classList.remove('is-calibrating');
-        showFeedback('ok', 'Đã đặt tỉ lệ ' + r.mmPerPx + ' mm/px từ đoạn đo ' + knownMm + ' mm (' + Math.round(distPx) + ' px).');
+        showFeedback('ok', 'Đã đặt tỉ lệ ' + r.mmPerPx + ' mm/px từ đoạn đo ' + knownMm + ' mm (' + Math.round(distPx) + ' px). Nếu nhập sai số mm, chỉ cần sửa lại ô Đoạn đo (mm).');
       }
     }
 
@@ -658,28 +704,32 @@
 
     els.btnImport.addEventListener('click', function () {
       showFeedback(null, '');
-      if (!callSketchUp('import_cad')) {
-        showFeedback('warn', 'Chức năng nhập DWG/DXF chỉ chạy bên trong SketchUp 2022 Pro.');
+      var st = callSketchUp('import_cad');
+      if (st !== 'ok') {
+        showBridgeError(st, 'Chức năng nhập DWG/DXF chỉ chạy bên trong SketchUp 2022 Pro.');
       }
     });
 
     els.btnScanSel.addEventListener('click', function () {
       showFeedback(null, '');
-      if (!callSketchUp('scan', 'selection')) {
-        showFeedback('warn', 'Đang xem giao diện ngoài SketchUp nên không thể quét vùng chọn thật.');
+      var st = callSketchUp('scan', 'selection');
+      if (st !== 'ok') {
+        showBridgeError(st, 'Đang xem giao diện ngoài SketchUp nên không thể quét vùng chọn thật.');
       }
     });
 
     els.btnScanAll.addEventListener('click', function () {
       showFeedback(null, '');
-      if (!callSketchUp('scan', 'model')) {
-        showFeedback('warn', 'Đang xem giao diện ngoài SketchUp nên không thể quét model thật.');
+      var st = callSketchUp('scan', 'model');
+      if (st !== 'ok') {
+        showBridgeError(st, 'Đang xem giao diện ngoài SketchUp nên không thể quét model thật.');
       }
     });
 
     els.btnAutoRoles.addEventListener('click', function () {
-      if (!callSketchUp('scan', state.scope)) {
-        showFeedback('warn', 'Chức năng nhận diện lại chỉ chạy khi kết nối SketchUp.');
+      var st = callSketchUp('scan', state.scope);
+      if (st !== 'ok') {
+        showBridgeError(st, 'Chức năng nhận diện lại chỉ chạy khi kết nối SketchUp.');
       }
     });
 
@@ -708,7 +758,10 @@
 
     els.btnOpenRaster.addEventListener('click', function () {
       showFeedback(null, '');
-      if (!callSketchUp('open_raster')) {
+      var st = callSketchUp('open_raster');
+      if (st === 'stale_ruby') {
+        showBridgeError(st, '');
+      } else if (st === 'no_sketchup') {
         els.rasterFileFallback.click();
       }
     });
@@ -767,6 +820,17 @@
 
     els.rasterCanvas.addEventListener('click', onRasterCanvasClick);
 
+    els.rasterKnownMm.addEventListener('change', function () {
+      var r = state.raster;
+      var knownMm = Number(els.rasterKnownMm.value);
+      if (r.loaded && r.lastDistPx >= 5 && Number.isFinite(knownMm) && knownMm > 0) {
+        r.mmPerPx = Math.round((knownMm / r.lastDistPx) * 1000) / 1000;
+        els.rasterMmPerPx.value = String(r.mmPerPx);
+        updateRasterStats();
+        showFeedback('ok', 'Đã cập nhật lại tỉ lệ ' + r.mmPerPx + ' mm/px theo đoạn đo ' + knownMm + ' mm.');
+      }
+    });
+
     els.rasterMmPerPx.addEventListener('change', function () {
       var val = Number(els.rasterMmPerPx.value);
       if (Number.isFinite(val) && val > 0) {
@@ -775,6 +839,11 @@
       } else {
         els.rasterMmPerPx.value = String(state.raster.mmPerPx);
       }
+    });
+
+    els.rasterMode.addEventListener('change', function () {
+      syncRasterSliderForMode();
+      analyzeRaster();
     });
 
     els.rasterThreshold.addEventListener('input', function () {
@@ -797,24 +866,27 @@
 
       if (state.activeTab === 'cad') {
         var cadPayload = JSON.stringify(collectCadPayload());
-        if (!callSketchUp('build_3d', cadPayload)) {
+        var stCad = callSketchUp('build_3d', cadPayload);
+        if (stCad !== 'ok') {
           state.building = false;
           updateHeaderAndButtons();
-          showFeedback('warn', 'Hãy cài plugin vào SketchUp 2022 Pro để chạy dựng khối 3D thật.');
+          showBridgeError(stCad, 'Hãy cài plugin vào SketchUp 2022 Pro để chạy dựng khối 3D thật.');
         }
       } else {
         var rasterPayload = JSON.stringify(collectRasterPayload());
-        if (!callSketchUp('build_from_raster', rasterPayload)) {
+        var stRas = callSketchUp('build_from_raster', rasterPayload);
+        if (stRas !== 'ok') {
           state.building = false;
           updateHeaderAndButtons();
-          showFeedback('warn', 'Hãy cài plugin vào SketchUp 2022 Pro để dựng khối 3D từ ảnh/PDF.');
+          showBridgeError(stRas, 'Hãy cài plugin vào SketchUp 2022 Pro để dựng khối 3D từ ảnh/PDF.');
         }
       }
     });
 
     els.btnUndo.addEventListener('click', function () {
-      if (!callSketchUp('undo_last')) {
-        showFeedback('warn', 'Hoàn tác chỉ hoạt động trong SketchUp.');
+      var st = callSketchUp('undo_last');
+      if (st !== 'ok') {
+        showBridgeError(st, 'Hoàn tác chỉ hoạt động trong SketchUp.');
       }
     });
   }
@@ -904,7 +976,7 @@
 
   function boot() {
     wireEvents();
-    if (!callSketchUp('ready')) {
+    if (callSketchUp('ready') !== 'ok') {
       window.Auto3D.onScanResult({
         ok: true,
         scope_used: 'selection',

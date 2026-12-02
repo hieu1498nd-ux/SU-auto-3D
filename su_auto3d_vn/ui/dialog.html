@@ -190,16 +190,25 @@
           </div>
 
           <div class="options-grid">
-            <div class="slider-row">
-              <label for="raster-threshold">Độ đậm nét tường</label>
-              <input type="range" id="raster-threshold" min="40" max="235" step="5" value="155">
-              <span class="slider-val" id="raster-threshold-val">155</span>
+            <div class="inline-field">
+              <label for="raster-mode">Kiểu nét tường trên bản vẽ</label>
+              <select id="raster-mode" class="role-select raster-mode-select">
+                <option value="cad_outline" selected>Tường nét đôi CAD (không tô đen)</option>
+                <option value="solid_fill">Tường tô đen / tô xám đậm</option>
+                <option value="single_line">Tường nét đơn (tự tạo độ dày)</option>
+              </select>
             </div>
 
             <div class="slider-row">
-              <label for="raster-denoise">Khử chữ và nét mảnh</label>
-              <input type="range" id="raster-denoise" min="0" max="5" step="1" value="2">
-              <span class="slider-val" id="raster-denoise-val">2 px</span>
+              <label for="raster-threshold">Độ đậm nét tường</label>
+              <input type="range" id="raster-threshold" min="40" max="235" step="5" value="175">
+              <span class="slider-val" id="raster-threshold-val">175</span>
+            </div>
+
+            <div class="slider-row">
+              <label for="raster-denoise" id="raster-denoise-label">Bề rộng tường đôi tối đa</label>
+              <input type="range" id="raster-denoise" min="4" max="28" step="1" value="16">
+              <span class="slider-val" id="raster-denoise-val">16 px</span>
             </div>
 
             <div class="inline-field">

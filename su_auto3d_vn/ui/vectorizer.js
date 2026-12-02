@@ -68,6 +68,139 @@
     return mask;
   }
 
+  // Keep only pixels that lie on long horizontal or vertical straight strokes.
+  // Short strokes (text glyphs, dim numbers, axis circles, arrows) are discarded.
+  function keepLongOrthoLines(mask, w, h, minLen) {
+    var horiz = new Uint8Array(w * h);
+    var vert = new Uint8Array(w * h);
+
+    // Horizontal runs (tolerate 1px anti-alias gap).
+    for (var y = 0; y < h; y++) {
+      var row = y * w;
+      var x = 0;
+      while (x < w) {
+        if (mask[row + x] === 0) {
+          x++;
+          continue;
+        }
+        var start = x;
+        var gaps = 0;
+        while (x < w) {
+          if (mask[row + x] === 1) {
+            gaps = 0;
+            x++;
+          } else if (gaps === 0 && x + 1 < w && mask[row + x + 1] === 1) {
+            gaps = 1;
+            x++;
+          } else {
+            break;
+          }
+        }
+        var end = x;
+        if (end - start >= minLen) {
+          for (var k = start; k < end; k++) {
+            horiz[row + k] = 1;
+          }
+        }
+      }
+    }
+
+    // Vertical runs (tolerate 1px anti-alias gap).
+    for (var cx = 0; cx < w; cx++) {
+      var cy = 0;
+      while (cy < h) {
+        if (mask[cy * w + cx] === 0) {
+          cy++;
+          continue;
+        }
+        var vStart = cy;
+        var vGaps = 0;
+        while (cy < h) {
+          if (mask[cy * w + cx] === 1) {
+            vGaps = 0;
+            cy++;
+          } else if (vGaps === 0 && cy + 1 < h && mask[(cy + 1) * w + cx] === 1) {
+            vGaps = 1;
+            cy++;
+          } else {
+            break;
+          }
+        }
+        var vEnd = cy;
+        if (vEnd - vStart >= minLen) {
+          for (var vk = vStart; vk < vEnd; vk++) {
+            vert[vk * w + cx] = 1;
+          }
+        }
+      }
+    }
+
+    return { horiz: horiz, vert: vert };
+  }
+
+  // Fill hollow white cavities between two parallel wall lines (double-line CAD walls).
+  // Isolated single dimension/grid lines have no parallel twin within maxGap and are dropped.
+  function fillDoubleLineWalls(mask, w, h, maxWallPx) {
+    var minLineLen = Math.max(12, Math.round(Math.min(w, h) * 0.025));
+    var lines = keepLongOrthoLines(mask, w, h, minLineLen);
+    var horiz = lines.horiz;
+    var vert = lines.vert;
+    var filled = new Uint8Array(w * h);
+
+    // Bridge vertical gaps between pairs of horizontal wall lines.
+    for (var x = 0; x < w; x++) {
+      var lastDark = -1;
+      for (var y = 0; y < h; y++) {
+        if (horiz[y * w + x] === 1) {
+          if (lastDark >= 0) {
+            var span = y - lastDark;
+            if (span >= 2 && span <= maxWallPx) {
+              for (var fy = lastDark; fy <= y; fy++) {
+                filled[fy * w + x] = 1;
+              }
+            }
+          }
+          lastDark = y;
+        }
+      }
+    }
+
+    // Bridge horizontal gaps between pairs of vertical wall lines.
+    for (var ry = 0; ry < h; ry++) {
+      var rowOff = ry * w;
+      var lastX = -1;
+      for (var rx = 0; rx < w; rx++) {
+        if (vert[rowOff + rx] === 1) {
+          if (lastX >= 0) {
+            var hSpan = rx - lastX;
+            if (hSpan >= 2 && hSpan <= maxWallPx) {
+              for (var fx = lastX; fx <= rx; fx++) {
+                filled[rowOff + fx] = 1;
+              }
+            }
+          }
+          lastX = rx;
+        }
+      }
+    }
+
+    // Clean any residual 1px isolated spikes via 1px opening so only true solid wall bands remain.
+    var clean = morphStep(filled, w, h, 1, true);
+    clean = morphStep(clean, w, h, 1, false);
+    return clean;
+  }
+
+  // Keep long straight lines and thicken them into solid walls (for single-line sketch plans).
+  function thickenSingleLineWalls(mask, w, h, radius) {
+    var minLineLen = Math.max(14, Math.round(Math.min(w, h) * 0.03));
+    var lines = keepLongOrthoLines(mask, w, h, minLineLen);
+    var merged = new Uint8Array(w * h);
+    for (var i = 0; i < merged.length; i++) {
+      merged[i] = lines.horiz[i] | lines.vert[i];
+    }
+    return morphStep(merged, w, h, Math.max(1, radius), false);
+  }
+
   // Trace closed boundary loops from directed unit-pixel edges.
   // Screen coords (+x right, +y down): positive signed area = outer loop, negative = inner hole.
   function traceBoundaryLoops(mask, w, h) {
@@ -104,7 +237,6 @@
         if (e.used) continue;
         var dx = e.x2 - e.x1;
         var dy = e.y2 - e.y1;
-        // Prefer clockwise (right) turn at 4-way saddle corners to prevent figure-8 crossing.
         var cross = prevDx * dy - prevDy * dx;
         var dot = prevDx * dx + prevDy * dy;
         var score = cross > 0 ? 3 : dot > 0 ? 2 : cross < 0 ? 1 : 0;
@@ -218,7 +350,6 @@
 
   function simplifyClosedLoop(pts, eps) {
     if (pts.length <= 4 || eps <= 0) return pts;
-    // Split ring at the vertex farthest from vertex 0 so simplification stays symmetric.
     var farIdx = 1;
     var farDist = -1;
     for (var i = 1; i < pts.length; i++) {
@@ -237,7 +368,6 @@
     return combined.length >= 3 ? combined : pts;
   }
 
-  // Snap edges within +-8 deg of horizontal/vertical to exact orthogonal lines.
   function snapOrthogonal(pts) {
     if (pts.length < 3) return pts;
     var out = pts.map(function (p) {
@@ -281,15 +411,22 @@
 
   function extractWallPolygons(rgba, w, h, opts) {
     var cfg = opts || {};
+    var mode = cfg.mode || 'solid_fill';
     var threshold = cfg.threshold !== undefined ? cfg.threshold : 155;
     var denoiseRadius = cfg.denoiseRadius !== undefined ? cfg.denoiseRadius : 2;
-    var minAreaPx = cfg.minAreaPx !== undefined ? cfg.minAreaPx : 60;
+    var maxWallPx = cfg.maxWallPx !== undefined ? cfg.maxWallPx : 16;
+    var minAreaPx = cfg.minAreaPx !== undefined ? cfg.minAreaPx : 45;
     var simplifyEps = cfg.simplifyEps !== undefined ? cfg.simplifyEps : 2.0;
     var orthoSnap = cfg.orthoSnap !== undefined ? cfg.orthoSnap : true;
     var scaleToOrig = cfg.scaleToOrig || 1.0;
 
     var mask = binarizeRgba(rgba, w, h, threshold);
-    if (denoiseRadius > 0) {
+
+    if (mode === 'cad_outline') {
+      mask = fillDoubleLineWalls(mask, w, h, maxWallPx);
+    } else if (mode === 'single_line') {
+      mask = thickenSingleLineWalls(mask, w, h, Math.max(1, denoiseRadius));
+    } else if (denoiseRadius > 0) {
       mask = morphStep(mask, w, h, denoiseRadius, true);
       mask = morphStep(mask, w, h, denoiseRadius, false);
     }
@@ -322,7 +459,6 @@
       }
     }
 
-    // Assign each inner hole to the smallest enclosing outer polygon.
     for (var hIdx = 0; hIdx < holes.length; hIdx++) {
       var hole = holes[hIdx];
       var sample = hole.pts[0];

@@ -120,6 +120,54 @@ assert.strictEqual(mmPolys.length, 2);
 const ys = mmPolys[0].outer.map((p) => p[1]);
 assert.ok(Math.max(...ys) > Math.min(...ys) && Math.min(...ys) >= 0, 'Y-flip mm coordinates out of range');
 
+// 6. Synthetic CAD double-line floorplan test (mode: 'cad_outline'):
+//    1px parallel black wall outlines 8px apart (white inside!) + isolated 1px dim line + small text block.
+const CW = 240;
+const CH = 180;
+const cadRgba = new Uint8ClampedArray(CW * CH * 4);
+cadRgba.fill(255);
+
+function paintCadRect(x0, y0, x1, y1) {
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const p = (y * CW + x) * 4;
+      cadRgba[p] = 15;
+      cadRgba[p + 1] = 15;
+      cadRgba[p + 2] = 15;
+      cadRgba[p + 3] = 255;
+    }
+  }
+}
+
+// Outer hollow double-line room (outer border 30..210 x 40..150, inner border 38..202 x 48..142 -> 8px cavity).
+paintCadRect(30, 40, 210, 41);
+paintCadRect(30, 149, 210, 150);
+paintCadRect(30, 40, 31, 150);
+paintCadRect(209, 40, 210, 150);
+paintCadRect(38, 48, 202, 49);
+paintCadRect(38, 141, 202, 142);
+paintCadRect(38, 48, 39, 142);
+paintCadRect(201, 48, 202, 142);
+
+// Isolated single 1px dimension line above building (must be dropped!).
+paintCadRect(30, 15, 210, 16);
+// Small text-like speckles below building (must be dropped!).
+paintCadRect(100, 162, 105, 168);
+paintCadRect(110, 162, 115, 168);
+
+const cadPolys = vectorizer.extractWallPolygons(cadRgba, CW, CH, {
+  mode: 'cad_outline',
+  threshold: 175,
+  maxWallPx: 14,
+  minAreaPx: 45,
+  simplifyEps: 2.0,
+  orthoSnap: true,
+  scaleToOrig: 1.0
+});
+
+assert.strictEqual(cadPolys.length, 1, `Expected 1 double-line CAD wall ring, got ${cadPolys.length}`);
+assert.strictEqual(cadPolys[0].holes.length, 1, `Expected 1 hollow room inside CAD wall ring, got ${cadPolys[0].holes.length}`);
+
 console.log(
-  `ALL SELF-CHECKS PASSED (${requiredFiles.length} files, ${new Set(jsActions).size} callbacks, ${new Set(domIds).size} DOM bindings, vectorizer hollow-wall + denoise verified).`
+  `ALL SELF-CHECKS PASSED (${requiredFiles.length} files, ${new Set(jsActions).size} callbacks, ${new Set(domIds).size} DOM bindings, solid + CAD double-line wall vectorizers verified).`
 );
