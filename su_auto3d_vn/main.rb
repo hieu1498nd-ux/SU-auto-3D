@@ -3,6 +3,7 @@
 require 'json'
 require_relative 'scanner'
 require_relative 'builder'
+require_relative 'raster_loader'
 
 module Auto3DVN
   module Main
@@ -55,6 +56,18 @@ module Auto3DVN
 
       dialog.add_action_callback('undo_last') do |_ctx|
         handle_undo
+      end
+
+      dialog.add_action_callback('open_raster') do |_ctx|
+        handle_open_raster
+      end
+
+      dialog.add_action_callback('load_pdf_page') do |_ctx, json_payload|
+        handle_load_pdf_page(json_payload)
+      end
+
+      dialog.add_action_callback('build_from_raster') do |_ctx, json_payload|
+        handle_build_from_raster(json_payload)
       end
     end
 
@@ -124,6 +137,39 @@ module Auto3DVN
 
       Sketchup.undo
       send_to_ui('onActionFeedback', { ok: true, notice: 'Đã hoàn tác thao tác vừa rồi trong SketchUp.' })
+    end
+
+    def self.handle_open_raster
+      path = UI.openpanel(
+        'Chọn file bản vẽ 2D (PDF hoặc Ảnh)',
+        '',
+        'Bản vẽ PDF / Ảnh|*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.webp|File PDF|*.pdf|Ảnh PNG/JPEG|*.png;*.jpg;*.jpeg;*.bmp;*.webp||'
+      )
+      return if path.nil? || path.empty?
+
+      result = RasterLoader.load_file(path, page_index: 0)
+      send_to_ui('onRasterLoaded', result)
+    rescue StandardError => e
+      send_to_ui('onRasterLoaded', { ok: false, error: "Không mở được file: #{e.message}" })
+    end
+
+    def self.handle_load_pdf_page(json_payload)
+      req = JSON.parse(json_payload.to_s)
+      result = RasterLoader.load_file(req['source_path'].to_s, page_index: req['page_index'].to_i)
+      send_to_ui('onRasterLoaded', result)
+    rescue StandardError => e
+      send_to_ui('onRasterLoaded', { ok: false, error: "Không chuyển được trang PDF: #{e.message}" })
+    end
+
+    def self.handle_build_from_raster(json_payload)
+      model = Sketchup.active_model
+      config = JSON.parse(json_payload.to_s)
+      result = Builder.build_from_polygons(model, config)
+      send_to_ui('onBuildResult', result)
+    rescue JSON::ParserError
+      send_to_ui('onBuildResult', { ok: false, error: 'Dữ liệu hình học từ ảnh/PDF không hợp lệ.' })
+    rescue StandardError => e
+      send_to_ui('onBuildResult', { ok: false, error: "Lỗi khi dựng 3D từ ảnh/PDF: #{e.message}" })
     end
 
     def self.send_to_ui(fn_name, payload)

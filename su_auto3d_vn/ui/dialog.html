@@ -16,101 +16,215 @@
       <div class="model-meta" id="model-meta" aria-live="polite">Đang kết nối SketchUp...</div>
     </header>
 
+    <div class="mode-tabs" role="tablist" aria-label="Chọn nguồn bản vẽ 2D">
+      <button type="button" role="tab" id="tab-cad" class="mode-tab is-active" aria-selected="true" aria-controls="panel-cad">
+        Bản vẽ CAD / 2D
+      </button>
+      <button type="button" role="tab" id="tab-raster" class="mode-tab" aria-selected="false" aria-controls="panel-raster">
+        Từ Ảnh / PDF
+      </button>
+    </div>
+
     <main class="panel-body">
-      <section class="band" aria-labelledby="heading-source">
-        <div class="band-head">
-          <h2 id="heading-source">Nguồn bản vẽ 2D</h2>
-          <span class="scope-readout" id="scope-readout">Chưa quét</span>
-        </div>
-
-        <div class="action-strip">
-          <button type="button" class="btn btn-secondary" id="btn-import">Nhập file DWG / DXF</button>
-          <button type="button" class="btn btn-secondary" id="btn-scan-sel">Quét vùng đang chọn</button>
-          <button type="button" class="btn btn-ghost" id="btn-scan-all">Quét toàn bộ model</button>
-        </div>
-
-        <p class="hint-line" id="source-hint">
-          Chọn mặt bằng 2D trong SketchUp rồi bấm Quét, hoặc nhập trực tiếp file DWG/DXF.
-        </p>
-      </section>
-
-      <section class="band band-table" aria-labelledby="heading-layers">
-        <div class="band-head">
-          <h2 id="heading-layers">Bảng Tag và thông số dựng</h2>
-          <div class="preset-group" role="group" aria-label="Mức chiều cao nhanh">
-            <button type="button" class="btn-link" data-preset="3200">Nhà ở 3200 mm</button>
-            <button type="button" class="btn-link" data-preset="3600">Văn phòng 3600 mm</button>
-            <button type="button" class="btn-link" id="btn-auto-roles">Nhận diện lại</button>
+      <div id="panel-cad" role="tabpanel" aria-labelledby="tab-cad" class="tab-panel">
+        <section class="band" aria-labelledby="heading-source">
+          <div class="band-head">
+            <h2 id="heading-source">Nguồn bản vẽ 2D</h2>
+            <span class="scope-readout" id="scope-readout">Chưa quét</span>
           </div>
-        </div>
 
-        <div id="layer-empty" class="empty-block" hidden>
-          <p class="empty-title" id="empty-title">Chưa tìm thấy nét 2D nào</p>
-          <p class="empty-desc" id="empty-desc">
-            Hãy chọn nhóm nét 2D trên khung nhìn SketchUp rồi bấm Quét vùng đang chọn, hoặc bấm Nhập file DWG / DXF.
+          <div class="action-strip">
+            <button type="button" class="btn btn-secondary" id="btn-import">Nhập file DWG / DXF</button>
+            <button type="button" class="btn btn-secondary" id="btn-scan-sel">Quét vùng đang chọn</button>
+            <button type="button" class="btn btn-ghost" id="btn-scan-all">Quét toàn bộ model</button>
+          </div>
+
+          <p class="hint-line" id="source-hint">
+            Chọn mặt bằng 2D trong SketchUp rồi bấm Quét, hoặc nhập trực tiếp file DWG/DXF.
           </p>
-        </div>
+        </section>
 
-        <div class="table-wrap" id="table-wrap">
-          <table class="layer-table">
-            <thead>
-              <tr>
-                <th scope="col" class="col-check">
-                  <input type="checkbox" id="chk-all" aria-label="Chọn hoặc bỏ chọn tất cả Tag">
-                </th>
-                <th scope="col" class="col-name">Tag / Số nét</th>
-                <th scope="col" class="col-role">Loại khối</th>
-                <th scope="col" class="col-num">Cao H (mm)</th>
-                <th scope="col" class="col-num">Đáy Z0 (mm)</th>
-              </tr>
-            </thead>
-            <tbody id="layer-tbody"></tbody>
-          </table>
-        </div>
-      </section>
+        <section class="band band-table" aria-labelledby="heading-layers">
+          <div class="band-head">
+            <h2 id="heading-layers">Bảng Tag và thông số dựng</h2>
+            <div class="preset-group" role="group" aria-label="Mức chiều cao nhanh">
+              <button type="button" class="btn-link" data-preset="3200">Nhà ở 3200 mm</button>
+              <button type="button" class="btn-link" data-preset="3600">Văn phòng 3600 mm</button>
+              <button type="button" class="btn-link" id="btn-auto-roles">Nhận diện lại</button>
+            </div>
+          </div>
 
-      <section class="band band-options">
-        <details id="options-details">
-          <summary class="options-summary">Tùy chọn chuẩn hóa 2D và dựng khối</summary>
+          <div id="layer-empty" class="empty-block" hidden>
+            <p class="empty-title" id="empty-title">Chưa tìm thấy nét 2D nào</p>
+            <p class="empty-desc" id="empty-desc">
+              Hãy chọn nhóm nét 2D trên khung nhìn SketchUp rồi bấm Quét vùng đang chọn, hoặc bấm Nhập file DWG / DXF.
+            </p>
+          </div>
+
+          <div class="table-wrap" id="table-wrap">
+            <table class="layer-table">
+              <thead>
+                <tr>
+                  <th scope="col" class="col-check">
+                    <input type="checkbox" id="chk-all" aria-label="Chọn hoặc bỏ chọn tất cả Tag">
+                  </th>
+                  <th scope="col" class="col-name">Tag / Số nét</th>
+                  <th scope="col" class="col-role">Loại khối</th>
+                  <th scope="col" class="col-num">Cao H (mm)</th>
+                  <th scope="col" class="col-num">Đáy Z0 (mm)</th>
+                </tr>
+              </thead>
+              <tbody id="layer-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="band band-options">
+          <details id="options-details">
+            <summary class="options-summary">Tùy chọn chuẩn hóa 2D và dựng khối</summary>
+            <div class="options-grid">
+              <label class="check-row" for="opt-flatten">
+                <input type="checkbox" id="opt-flatten" checked>
+                <span>Ép phẳng bản vẽ 2D về Z = 0 trước khi tạo mặt</span>
+              </label>
+
+              <label class="check-row" for="opt-filter-voids">
+                <input type="checkbox" id="opt-filter-voids" checked>
+                <span>Tự lọc khoảng trống phòng trong tường nét đôi</span>
+              </label>
+
+              <label class="check-row" for="opt-orient">
+                <input type="checkbox" id="opt-orient" checked>
+                <span>Chỉnh mặt trắng quay ra ngoài (sẵn sàng render)</span>
+              </label>
+
+              <label class="check-row" for="opt-color">
+                <input type="checkbox" id="opt-color">
+                <span>Tô màu phân biệt theo nhóm (Tường, Cột, Sàn, Cửa)</span>
+              </label>
+
+              <div class="inline-field">
+                <label class="check-row" for="opt-close-gaps">
+                  <input type="checkbox" id="opt-close-gaps" checked>
+                  <span>Tự nối đầu nét hở nhỏ</span>
+                </label>
+                <div class="num-pair">
+                  <label for="opt-gap-tol">Dung sai (mm)</label>
+                  <input type="number" id="opt-gap-tol" class="num-input" value="2" min="0" max="50" step="0.5">
+                </div>
+              </div>
+
+              <div class="inline-field">
+                <label for="opt-wall-thick">Độ dày mặc định tường nét đơn (mm)</label>
+                <input type="number" id="opt-wall-thick" class="num-input" value="110" min="20" max="1000" step="10">
+              </div>
+            </div>
+          </details>
+        </section>
+      </div>
+
+      <div id="panel-raster" role="tabpanel" aria-labelledby="tab-raster" class="tab-panel" hidden>
+        <section class="band" aria-labelledby="heading-raster-src">
+          <div class="band-head">
+            <h2 id="heading-raster-src">File PDF hoặc Ảnh mặt bằng 2D</h2>
+            <span class="scope-readout" id="raster-file-meta">Chưa chọn file</span>
+          </div>
+
+          <div class="action-strip">
+            <button type="button" class="btn btn-secondary" id="btn-open-raster">Chọn file PDF / Ảnh</button>
+            <input type="file" id="raster-file-fallback" accept=".png,.jpg,.jpeg,.bmp,.webp" hidden>
+
+            <div class="pdf-pager" id="pdf-pager" hidden>
+              <button type="button" class="btn btn-ghost" id="btn-pdf-prev">Trang trước</button>
+              <span class="scope-readout" id="pdf-page-label">Trang 1 / 1</span>
+              <button type="button" class="btn btn-ghost" id="btn-pdf-next">Trang sau</button>
+            </div>
+          </div>
+
+          <p class="hint-line">
+            Hỗ trợ PDF (tự đọc trang trên Windows), PNG, JPG, JPEG, BMP, WEBP. Vùng tô đỏ trên ảnh là tường sẽ dựng 3D.
+          </p>
+        </section>
+
+        <section class="band" aria-labelledby="heading-raster-preview">
+          <div class="band-head">
+            <h2 id="heading-raster-preview">Xem trước và đặt tỉ lệ thực</h2>
+            <div class="preset-group" id="pdf-scale-presets" hidden>
+              <button type="button" class="btn-link" data-pdf-scale="50">Tỉ lệ 1:50</button>
+              <button type="button" class="btn-link" data-pdf-scale="100">Tỉ lệ 1:100</button>
+              <button type="button" class="btn-link" data-pdf-scale="200">Tỉ lệ 1:200</button>
+            </div>
+          </div>
+
+          <div id="raster-empty" class="empty-block">
+            <p class="empty-title">Chưa có bản vẽ PDF / Ảnh nào</p>
+            <p class="empty-desc">
+              Bấm Chọn file PDF / Ảnh để tải mặt bằng 2D. Sau khi tải, đặt tỉ lệ bằng 2 điểm đo trên ảnh và chỉnh thanh lọc nét tường.
+            </p>
+          </div>
+
+          <div id="raster-stage" hidden>
+            <div class="canvas-frame">
+              <canvas id="raster-canvas" width="600" height="360" aria-label="Khung xem trước bản vẽ 2D và vùng tường nhận diện"></canvas>
+            </div>
+
+            <p class="raster-stats" id="raster-stats" aria-live="polite">Chưa phân tích.</p>
+
+            <div class="cal-row">
+              <button type="button" class="btn btn-secondary" id="btn-calibrate">Đo 2 điểm đặt tỉ lệ</button>
+              <div class="num-pair">
+                <label for="raster-known-mm">Đoạn đo (mm)</label>
+                <input type="number" id="raster-known-mm" class="num-input" value="4000" min="100" max="500000" step="100">
+              </div>
+              <div class="num-pair">
+                <label for="raster-mm-per-px">Tỉ lệ (mm/px)</label>
+                <input type="number" id="raster-mm-per-px" class="num-input" value="10" min="0.1" max="1000" step="0.5">
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="band" aria-labelledby="heading-raster-params">
+          <div class="band-head">
+            <h2 id="heading-raster-params">Thông số tách tường và chiều cao dựng</h2>
+          </div>
+
           <div class="options-grid">
-            <label class="check-row" for="opt-flatten">
-              <input type="checkbox" id="opt-flatten" checked>
-              <span>Ép phẳng bản vẽ 2D về Z = 0 trước khi tạo mặt</span>
-            </label>
+            <div class="slider-row">
+              <label for="raster-threshold">Độ đậm nét tường</label>
+              <input type="range" id="raster-threshold" min="40" max="235" step="5" value="155">
+              <span class="slider-val" id="raster-threshold-val">155</span>
+            </div>
 
-            <label class="check-row" for="opt-filter-voids">
-              <input type="checkbox" id="opt-filter-voids" checked>
-              <span>Tự lọc khoảng trống phòng trong tường nét đôi</span>
-            </label>
-
-            <label class="check-row" for="opt-orient">
-              <input type="checkbox" id="opt-orient" checked>
-              <span>Chỉnh mặt trắng quay ra ngoài (sẵn sàng render)</span>
-            </label>
-
-            <label class="check-row" for="opt-color">
-              <input type="checkbox" id="opt-color">
-              <span>Tô màu phân biệt theo nhóm (Tường, Cột, Sàn, Cửa)</span>
-            </label>
+            <div class="slider-row">
+              <label for="raster-denoise">Khử chữ và nét mảnh</label>
+              <input type="range" id="raster-denoise" min="0" max="5" step="1" value="2">
+              <span class="slider-val" id="raster-denoise-val">2 px</span>
+            </div>
 
             <div class="inline-field">
-              <label class="check-row" for="opt-close-gaps">
-                <input type="checkbox" id="opt-close-gaps" checked>
-                <span>Tự nối đầu nét hở nhỏ</span>
-              </label>
               <div class="num-pair">
-                <label for="opt-gap-tol">Dung sai (mm)</label>
-                <input type="number" id="opt-gap-tol" class="num-input" value="2" min="0" max="50" step="0.5">
+                <label for="raster-height">Chiều cao tường H (mm)</label>
+                <input type="number" id="raster-height" class="num-input" value="3200" step="100">
+              </div>
+              <div class="num-pair">
+                <label for="raster-z0">Đáy Z0 (mm)</label>
+                <input type="number" id="raster-z0" class="num-input" value="0" step="50">
               </div>
             </div>
 
-            <div class="inline-field">
-              <label for="opt-wall-thick">Độ dày mặc định tường nét đơn (mm)</label>
-              <input type="number" id="opt-wall-thick" class="num-input" value="110" min="20" max="1000" step="10">
-            </div>
+            <label class="check-row" for="raster-ortho">
+              <input type="checkbox" id="raster-ortho" checked>
+              <span>Làm thẳng tường gần vuông góc (90°)</span>
+            </label>
+
+            <label class="check-row" for="raster-place-ref">
+              <input type="checkbox" id="raster-place-ref" checked>
+              <span>Đặt kèm ảnh nền 2D đúng tỉ lệ dưới chân tường</span>
+            </label>
           </div>
-        </details>
-      </section>
+        </section>
+      </div>
     </main>
 
     <footer class="footer-bar">
@@ -123,6 +237,7 @@
     </footer>
   </div>
 
+  <script src="vectorizer.js"></script>
   <script src="dialog.js"></script>
 </body>
 </html>

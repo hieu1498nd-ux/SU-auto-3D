@@ -485,5 +485,189 @@ module Auto3DVN
         'Không tạo được khối 3D nào từ các Tag đã chọn. Kiểm tra lại chiều cao (> 0 mm) và vùng chọn 2D.'
       end
     end
+
+    # Build 3D walls from vectorized 2D polygons extracted from an image or PDF floorplan.
+    def self.build_from_polygons(model, config)
+      return { ok: false, error: 'Chưa mở file SketchUp nào.' } unless model
+
+      polygons = Array(config['polygons'])
+      if polygons.empty?
+        return {
+          ok: false,
+          error: 'Không có vùng tường nào được nhận diện từ ảnh/PDF. Hãy điều chỉnh thanh Độ đậm nét tường hoặc giảm Khử nét mảnh.'
+        }
+      end
+
+      height_mm = config.fetch('height_mm', 3200.0).to_f
+      z0_mm = config.fetch('z0_mm', 0.0).to_f
+      if height_mm.abs < 0.1
+        return { ok: false, error: 'Chiều cao dựng phải khác 0 mm.' }
+      end
+
+      place_ref = config.fetch('place_reference_image', true)
+      image_path = config['image_path'].to_s
+      image_width_mm = config.fetch('image_width_mm', 0.0).to_f
+      orient_faces = config.fetch('orient_faces', true)
+      color_by_role = config.fetch('color_by_role', false)
+
+      model.start_operation('Dựng 3D từ Ảnh / PDF (Auto3D VN)', true)
+      begin
+        root_group = model.active_entities.add_group
+        root_group.name = next_group_name(model.active_entities, 'Auto3D_TuAnh')
+        root_group.set_attribute('Auto3DVN', 'generated', true)
+
+        ref_placed = false
+        if place_ref && !image_path.empty? && File.exist?(image_path) && image_width_mm > 1.0
+          ref_group = root_group.entities.add_group
+          ref_group.name = 'Nen_BanVe_2D'
+          ref_tag = ensure_tag(model, '2D_Nen_BanVe')
+          ref_group.layer = ref_tag if ref_tag
+          origin = Geom::Point3d.new(0, 0, (z0_mm - 2.0).mm)
+          img = ref_group.entities.add_image(image_path, origin, image_width_mm.mm)
+          ref_placed = !img.nil?
+        end
+
+        wall_group = root_group.entities.add_group
+        wall_group.name = 'Tuong_TuAnh_3D'
+        wall_tag = ensure_tag(model, '3D_Tuong_TuAnh')
+        wall_group.layer = wall_tag if wall_tag
+
+        extruded = 0
+        skipped = 0
+        dist = height_mm.mm
+
+        polygons.each do |poly|
+          outer_pts = parse_mm_points(poly['outer'])
+          if outer_pts.length < 3
+            skipped += 1
+            next
+          end
+
+          # Build each polygon inside its own temporary sub-context to avoid overlapping-edge conflicts.
+          part = wall_group.entities.add_group
+          outer_face = add_clean_face(part.entities, outer_pts)
+          unless outer_face && outer_face.valid?
+            part.erase!
+            skipped += 1
+            next
+          end
+
+          holes = Array(poly['holes'])
+          hole_centers = []
+          holes.each do |h_raw|
+            h_pts = parse_mm_points(h_raw)
+            next if h_pts.length < 3
+
+            h_face = add_clean_face(part.entities, h_pts)
+            if h_face && h_face.valid?
+              center = interior_point_of_face(h_face)
+              hole_centers << [h_pts, center] if center
+            end
+          end
+
+          # Erase faces that lie inside any hole loop so enclosed rooms stay open.
+          unless hole_centers.empty?
+            part.entities.grep(Sketchup::Face).select(&:valid?).each do |f|
+              pt = interior_point_of_face(f)
+              next unless pt
+
+              is_hole = hole_centers.any? do |h_pts, _|
+                Geom.point_in_polygon_2D(pt, h_pts, false)
+              end
+              f.erase! if is_hole && f.valid?
+            end
+          end
+
+          part_faces = part.entities.grep(Sketchup::Face).select(&:valid?)
+          if part_faces.empty?
+            part.erase!
+            skipped += 1
+            next
+          end
+
+          part_extruded = 0
+          part_faces.each do |face|
+            next unless face.valid?
+
+            if dist >= 0
+              face.reverse! if face.normal.z < 0
+              face.pushpull(dist, true)
+            else
+              face.reverse! if face.normal.z > 0
+              face.pushpull(dist.abs, true)
+            end
+            part_extruded += 1
+          rescue StandardError
+            next
+          end
+
+          if part_extruded == 0
+            part.erase!
+            skipped += 1
+          else
+            orient_group_faces(part.entities) if orient_faces
+            if z0_mm.abs > 0.01
+              tr_z = Geom::Transformation.translation(Geom::Vector3d.new(0, 0, z0_mm.mm))
+              part.entities.transform_entities(tr_z, part.entities.to_a)
+            end
+            part.explode
+            extruded += part_extruded
+          end
+        end
+
+        if extruded == 0
+          root_group.erase!
+          model.abort_operation
+          return {
+            ok: false,
+            error: 'Không dựng được khối 3D hợp lệ nào từ các đường bao ảnh/PDF. Hãy thử tăng ngưỡng Độ đậm hoặc giảm Khử nét mảnh.'
+          }
+        end
+
+        apply_role_material(model, wall_group, 'wall') if color_by_role
+        model.selection.clear
+        model.selection.add(root_group)
+        model.active_view.zoom(root_group)
+        model.commit_operation
+
+        warnings = []
+        warnings << "Bỏ qua #{skipped} vùng nhiễu quá nhỏ hoặc tự cắt." if skipped > 0
+
+        {
+          ok: true,
+          group_name: root_group.name,
+          groups_created: ref_placed ? 2 : 1,
+          solids_extruded: extruded,
+          gaps_closed: 0,
+          ref_placed: ref_placed,
+          warnings: warnings
+        }
+      rescue StandardError => e
+        model.abort_operation
+        { ok: false, error: "Lỗi khi dựng 3D từ ảnh/PDF: #{e.message}" }
+      end
+    end
+
+    def self.parse_mm_points(raw_pts)
+      pts = []
+      Array(raw_pts).each do |pair|
+        next unless pair.is_a?(Array) && pair.length >= 2
+
+        pt = Geom::Point3d.new(pair[0].to_f.mm, pair[1].to_f.mm, 0.0)
+        next if !pts.empty? && pts.last.distance(pt) < MIN_EDGE_INCH
+
+        pts << pt
+      end
+      pts.pop if pts.length > 1 && pts.first.distance(pts.last) < MIN_EDGE_INCH
+      pts
+    end
+
+    def self.add_clean_face(entities, pts)
+      return nil if pts.length < 3
+
+      entities.add_face(pts)
+    rescue StandardError
+      nil
+    end
   end
 end

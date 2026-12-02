@@ -6,12 +6,12 @@ require 'extensions.rb'
 module Auto3DVN
   EXTENSION_ID = 'su_auto3d_vn'
   EXTENSION_NAME = 'Dựng 3D từ 2D (Auto3D VN)'
-  EXTENSION_VERSION = '1.0.0'
+  EXTENSION_VERSION = '1.1.0'
 
   unless file_loaded?(__FILE__)
     loader = File.join(__dir__, 'su_auto3d_vn', 'main')
     ext = SketchupExtension.new(EXTENSION_NAME, loader)
-    ext.description = 'Tự động chuẩn hóa bản vẽ CAD 2D (DWG/DXF hoặc nét trong SketchUp) và dựng khối 3D theo Tag/Layer.'
+    ext.description = 'Tự động dựng khối 3D từ bản vẽ CAD 2D (DWG/DXF, nét 2D) hoặc từ file PDF và ảnh mặt bằng (PNG, JPEG, BMP, WEBP).'
     ext.version = EXTENSION_VERSION
     ext.creator = 'Auto3D VN'
     ext.copyright = '2026'

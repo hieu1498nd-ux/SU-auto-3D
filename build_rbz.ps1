@@ -11,10 +11,13 @@ $files = @(
   'su_auto3d_vn/main.rb',
   'su_auto3d_vn/scanner.rb',
   'su_auto3d_vn/builder.rb',
+  'su_auto3d_vn/raster_loader.rb',
+  'su_auto3d_vn/scripts/render_pdf.ps1',
   'su_auto3d_vn/icons/icon.svg',
   'su_auto3d_vn/ui/dialog.html',
   'su_auto3d_vn/ui/dialog.css',
-  'su_auto3d_vn/ui/dialog.js'
+  'su_auto3d_vn/ui/dialog.js',
+  'su_auto3d_vn/ui/vectorizer.js'
 )
 
 $zip = [System.IO.Compression.ZipFile]::Open($rbzPath, [System.IO.Compression.ZipArchiveMode]::Create)

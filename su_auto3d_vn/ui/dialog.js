@@ -23,7 +23,10 @@
     ignore: { height_mm: 0, z0_mm: 0, thickness_mm: 0 }
   };
 
+  var MAX_WORK_DIM = 900;
+
   var state = {
+    activeTab: 'cad',
     scope: 'selection',
     modelTitle: '',
     unitLabel: 'mm',
@@ -32,11 +35,36 @@
     layers: [],
     building: false,
     canUndo: false,
-    previewMode: typeof window.sketchup === 'undefined'
+    previewMode: typeof window.sketchup === 'undefined',
+    raster: {
+      loaded: false,
+      kind: 'image',
+      fileName: '',
+      sourcePath: '',
+      imagePath: '',
+      pageIndex: 0,
+      pageCount: 1,
+      pdfWidthMm: null,
+      pdfHeightMm: null,
+      img: null,
+      origW: 0,
+      origH: 0,
+      workW: 0,
+      workH: 0,
+      workRgba: null,
+      mmPerPx: 10,
+      calibrating: false,
+      calPoints: [],
+      polygons: []
+    }
   };
 
   var els = {
     modelMeta: document.getElementById('model-meta'),
+    tabCad: document.getElementById('tab-cad'),
+    tabRaster: document.getElementById('tab-raster'),
+    panelCad: document.getElementById('panel-cad'),
+    panelRaster: document.getElementById('panel-raster'),
     scopeReadout: document.getElementById('scope-readout'),
     sourceHint: document.getElementById('source-hint'),
     btnImport: document.getElementById('btn-import'),
@@ -56,6 +84,29 @@
     optCloseGaps: document.getElementById('opt-close-gaps'),
     optGapTol: document.getElementById('opt-gap-tol'),
     optWallThick: document.getElementById('opt-wall-thick'),
+    btnOpenRaster: document.getElementById('btn-open-raster'),
+    rasterFileFallback: document.getElementById('raster-file-fallback'),
+    rasterFileMeta: document.getElementById('raster-file-meta'),
+    pdfPager: document.getElementById('pdf-pager'),
+    btnPdfPrev: document.getElementById('btn-pdf-prev'),
+    btnPdfNext: document.getElementById('btn-pdf-next'),
+    pdfPageLabel: document.getElementById('pdf-page-label'),
+    pdfScalePresets: document.getElementById('pdf-scale-presets'),
+    rasterEmpty: document.getElementById('raster-empty'),
+    rasterStage: document.getElementById('raster-stage'),
+    rasterCanvas: document.getElementById('raster-canvas'),
+    rasterStats: document.getElementById('raster-stats'),
+    btnCalibrate: document.getElementById('btn-calibrate'),
+    rasterKnownMm: document.getElementById('raster-known-mm'),
+    rasterMmPerPx: document.getElementById('raster-mm-per-px'),
+    rasterThreshold: document.getElementById('raster-threshold'),
+    rasterThresholdVal: document.getElementById('raster-threshold-val'),
+    rasterDenoise: document.getElementById('raster-denoise'),
+    rasterDenoiseVal: document.getElementById('raster-denoise-val'),
+    rasterHeight: document.getElementById('raster-height'),
+    rasterZ0: document.getElementById('raster-z0'),
+    rasterOrtho: document.getElementById('raster-ortho'),
+    rasterPlaceRef: document.getElementById('raster-place-ref'),
     feedback: document.getElementById('feedback-bar'),
     btnUndo: document.getElementById('btn-undo'),
     btnBuild: document.getElementById('btn-build')
@@ -85,6 +136,19 @@
     els.feedback.className = 'feedback-bar is-' + kind;
   }
 
+  function switchTab(tab) {
+    state.activeTab = tab;
+    var isCad = tab === 'cad';
+    els.tabCad.classList.toggle('is-active', isCad);
+    els.tabRaster.classList.toggle('is-active', !isCad);
+    els.tabCad.setAttribute('aria-selected', String(isCad));
+    els.tabRaster.setAttribute('aria-selected', String(!isCad));
+    els.panelCad.hidden = !isCad;
+    els.panelRaster.hidden = isCad;
+    showFeedback(null, '');
+    updateHeaderAndButtons();
+  }
+
   function updateHeaderAndButtons() {
     var scopeText = state.scope === 'selection' ? 'Vùng chọn' : 'Toàn bộ model';
     if (state.previewMode) {
@@ -106,8 +170,14 @@
     els.chkAll.checked = state.layers.length > 0 && activeCount === state.layers.length;
     els.chkAll.indeterminate = activeCount > 0 && activeCount < state.layers.length;
 
-    els.btnBuild.disabled = state.building || activeCount === 0;
-    els.btnBuild.textContent = state.building ? 'Đang dựng khối 3D...' : 'Dựng khối 3D';
+    if (state.activeTab === 'cad') {
+      els.btnBuild.disabled = state.building || activeCount === 0;
+      els.btnBuild.textContent = state.building ? 'Đang dựng khối 3D...' : 'Dựng khối 3D';
+    } else {
+      var hasPolys = state.raster.loaded && state.raster.polygons.length > 0;
+      els.btnBuild.disabled = state.building || !hasPolys;
+      els.btnBuild.textContent = state.building ? 'Đang dựng 3D từ ảnh...' : 'Dựng 3D từ ảnh / PDF';
+    }
     els.btnUndo.disabled = state.building || !state.canUndo;
   }
 
@@ -291,7 +361,7 @@
     showFeedback('ok', 'Đã đặt chiều cao tường và cột về ' + heightMm + ' mm.');
   }
 
-  function collectPayload() {
+  function collectCadPayload() {
     return {
       scope: state.scope,
       layers: state.layers.map(function (l) {
@@ -317,7 +387,275 @@
     };
   }
 
+  function setCalibrationMode(active) {
+    state.raster.calibrating = active;
+    state.raster.calPoints = [];
+    els.btnCalibrate.classList.toggle('is-active-tool', active);
+    els.btnCalibrate.textContent = active ? 'Đang chọn 2 điểm...' : 'Đo 2 điểm đặt tỉ lệ';
+    els.rasterCanvas.classList.toggle('is-calibrating', active);
+    drawRasterPreview();
+    updateRasterStats();
+  }
+
+  function analyzeRaster() {
+    var r = state.raster;
+    if (!r.loaded || !r.workRgba || !window.Auto3DVectorizer) return;
+
+    var threshold = Number(els.rasterThreshold.value) || 155;
+    var denoise = Number(els.rasterDenoise.value) || 0;
+    var ortho = els.rasterOrtho.checked;
+    var scaleToOrig = r.origW / r.workW;
+
+    r.polygons = window.Auto3DVectorizer.extractWallPolygons(r.workRgba, r.workW, r.workH, {
+      threshold: threshold,
+      denoiseRadius: denoise,
+      minAreaPx: 45,
+      simplifyEps: 2.0,
+      orthoSnap: ortho,
+      scaleToOrig: scaleToOrig
+    });
+
+    drawRasterPreview();
+    updateRasterStats();
+    updateHeaderAndButtons();
+  }
+
+  function drawRasterPreview() {
+    var r = state.raster;
+    if (!r.loaded || !r.img) return;
+
+    var canvas = els.rasterCanvas;
+    canvas.width = r.origW;
+    canvas.height = r.origH;
+    var ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, r.origW, r.origH);
+    ctx.drawImage(r.img, 0, 0, r.origW, r.origH);
+
+    // Draw detected wall polygons with holes using even-odd fill rule.
+    if (r.polygons.length > 0) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(179, 56, 37, 0.32)';
+      ctx.strokeStyle = '#b33825';
+      ctx.lineWidth = Math.max(1.5, r.origW / 450);
+
+      for (var i = 0; i < r.polygons.length; i++) {
+        var poly = r.polygons[i];
+        ctx.beginPath();
+        traceRingOnCtx(ctx, poly.outer);
+        for (var h = 0; h < poly.holes.length; h++) {
+          traceRingOnCtx(ctx, poly.holes[h]);
+        }
+        ctx.fill('evenodd');
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Draw calibration points/segment if active or freshly measured.
+    if (r.calPoints.length > 0) {
+      ctx.save();
+      var markerR = Math.max(5, r.origW / 140);
+      ctx.strokeStyle = '#1d5b96';
+      ctx.fillStyle = '#1d5b96';
+      ctx.lineWidth = Math.max(2, r.origW / 320);
+
+      if (r.calPoints.length === 2) {
+        ctx.beginPath();
+        ctx.moveTo(r.calPoints[0][0], r.calPoints[0][1]);
+        ctx.lineTo(r.calPoints[1][0], r.calPoints[1][1]);
+        ctx.stroke();
+      }
+      for (var c = 0; c < r.calPoints.length; c++) {
+        ctx.beginPath();
+        ctx.arc(r.calPoints[c][0], r.calPoints[c][1], markerR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  function traceRingOnCtx(ctx, ring) {
+    if (!ring || ring.length < 3) return;
+    ctx.moveTo(ring[0][0], ring[0][1]);
+    for (var i = 1; i < ring.length; i++) {
+      ctx.lineTo(ring[i][0], ring[i][1]);
+    }
+    ctx.closePath();
+  }
+
+  function updateRasterStats() {
+    var r = state.raster;
+    if (!r.loaded) return;
+
+    if (r.calibrating) {
+      var stepText =
+        r.calPoints.length === 0
+          ? 'Nhấp điểm thứ 1 trên ảnh (đầu đoạn tường đã biết độ dài).'
+          : 'Nhấp điểm thứ 2 trên ảnh để tính tỉ lệ thực.';
+      els.rasterStats.textContent = stepText;
+      return;
+    }
+
+    var holeCount = 0;
+    for (var i = 0; i < r.polygons.length; i++) {
+      holeCount += r.polygons[i].holes.length;
+    }
+    var wM = ((r.origW * r.mmPerPx) / 1000).toFixed(2);
+    var hM = ((r.origH * r.mmPerPx) / 1000).toFixed(2);
+    els.rasterStats.textContent =
+      'Nhận diện: ' +
+      r.polygons.length +
+      ' khối tường (' +
+      holeCount +
+      ' khoảng trống) · Kích thước thực: ' +
+      wM +
+      ' × ' +
+      hM +
+      ' m';
+  }
+
+  function loadImageIntoRasterState(meta) {
+    var img = new Image();
+    img.onload = function () {
+      var r = state.raster;
+      r.loaded = true;
+      r.kind = meta.kind || 'image';
+      r.fileName = meta.file_name || 'ban_ve';
+      r.sourcePath = meta.source_path || '';
+      r.imagePath = meta.image_path || '';
+      r.pageIndex = meta.page_index || 0;
+      r.pageCount = meta.page_count || 1;
+      r.pdfWidthMm = meta.pdf_width_mm || null;
+      r.pdfHeightMm = meta.pdf_height_mm || null;
+      r.img = img;
+      r.origW = img.naturalWidth || img.width;
+      r.origH = img.naturalHeight || img.height;
+
+      // Downsample onto an offscreen analysis canvas to keep vectorization fast.
+      var scale = Math.min(1, MAX_WORK_DIM / Math.max(r.origW, r.origH, 1));
+      r.workW = Math.max(1, Math.round(r.origW * scale));
+      r.workH = Math.max(1, Math.round(r.origH * scale));
+      var off = document.createElement('canvas');
+      off.width = r.workW;
+      off.height = r.workH;
+      var octx = off.getContext('2d');
+      octx.drawImage(img, 0, 0, r.workW, r.workH);
+      r.workRgba = octx.getImageData(0, 0, r.workW, r.workH).data;
+
+      // Default sensible scale: for architectural PDF use 1:100 paper scale; for image assume ~12 m width.
+      if (r.pdfWidthMm && r.pdfWidthMm > 10) {
+        r.mmPerPx = Math.round(((r.pdfWidthMm * 100) / r.origW) * 100) / 100;
+      } else {
+        r.mmPerPx = Math.round((12000 / Math.max(r.origW, 1)) * 100) / 100;
+      }
+      els.rasterMmPerPx.value = String(r.mmPerPx);
+
+      els.rasterFileMeta.textContent = r.fileName + ' · ' + r.origW + '×' + r.origH + ' px';
+      els.rasterEmpty.hidden = true;
+      els.rasterStage.hidden = false;
+
+      var isMultiPdf = r.kind === 'pdf' && r.pageCount > 1;
+      els.pdfPager.hidden = !isMultiPdf;
+      if (isMultiPdf) {
+        els.pdfPageLabel.textContent = 'Trang ' + (r.pageIndex + 1) + ' / ' + r.pageCount;
+        els.btnPdfPrev.disabled = r.pageIndex <= 0;
+        els.btnPdfNext.disabled = r.pageIndex >= r.pageCount - 1;
+      }
+
+      els.pdfScalePresets.hidden = !(r.kind === 'pdf' && r.pdfWidthMm);
+      setCalibrationMode(false);
+      analyzeRaster();
+
+      var notice =
+        r.kind === 'pdf'
+          ? 'Đã tải trang ' + (r.pageIndex + 1) + '/' + r.pageCount + ' từ PDF (tạm đặt tỉ lệ 1:100, bạn có thể đo 2 điểm để chỉnh chính xác).'
+          : 'Đã tải ảnh "' + r.fileName + '". Hãy đo 2 điểm trên ảnh để đặt đúng kích thước thực trước khi dựng 3D.';
+      showFeedback('ok', notice);
+    };
+    img.onerror = function () {
+      showFeedback('error', 'Không hiển thị được dữ liệu ảnh. Hãy thử xuất lại file sang định dạng PNG hoặc JPG.');
+    };
+    img.src = meta.data_url;
+  }
+
+  function onRasterCanvasClick(e) {
+    var r = state.raster;
+    if (!r.loaded || !r.calibrating) return;
+
+    var rect = els.rasterCanvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    // Account for object-fit: contain letterboxing inside canvas display box.
+    var imgAspect = r.origW / r.origH;
+    var boxAspect = rect.width / rect.height;
+    var drawW = rect.width;
+    var drawH = rect.height;
+    var offsetX = 0;
+    var offsetY = 0;
+
+    if (imgAspect > boxAspect) {
+      drawH = rect.width / imgAspect;
+      offsetY = (rect.height - drawH) * 0.5;
+    } else {
+      drawW = rect.height * imgAspect;
+      offsetX = (rect.width - drawW) * 0.5;
+    }
+
+    var localX = e.clientX - rect.left - offsetX;
+    var localY = e.clientY - rect.top - offsetY;
+    if (localX < 0 || localY < 0 || localX > drawW || localY > drawH) return;
+
+    var px = (localX / drawW) * r.origW;
+    var py = (localY / drawH) * r.origH;
+    r.calPoints.push([px, py]);
+
+    if (r.calPoints.length === 2) {
+      var dx = r.calPoints[1][0] - r.calPoints[0][0];
+      var dy = r.calPoints[1][1] - r.calPoints[0][1];
+      var distPx = Math.sqrt(dx * dx + dy * dy);
+      var knownMm = Number(els.rasterKnownMm.value) || 4000;
+
+      if (distPx < 5) {
+        showFeedback('warn', 'Hai điểm đo quá gần nhau. Hãy chọn 2 điểm cách xa nhau hơn để tỉ lệ chính xác.');
+        r.calPoints = [];
+      } else {
+        r.mmPerPx = Math.round((knownMm / distPx) * 1000) / 1000;
+        els.rasterMmPerPx.value = String(r.mmPerPx);
+        r.calibrating = false;
+        els.btnCalibrate.classList.remove('is-active-tool');
+        els.btnCalibrate.textContent = 'Đo 2 điểm đặt tỉ lệ';
+        els.rasterCanvas.classList.remove('is-calibrating');
+        showFeedback('ok', 'Đã đặt tỉ lệ ' + r.mmPerPx + ' mm/px từ đoạn đo ' + knownMm + ' mm (' + Math.round(distPx) + ' px).');
+      }
+    }
+
+    drawRasterPreview();
+    updateRasterStats();
+  }
+
+  function collectRasterPayload() {
+    var r = state.raster;
+    var mmPolys = window.Auto3DVectorizer.toMillimeterPolygons(r.polygons, r.origH, r.mmPerPx);
+    return {
+      polygons: mmPolys,
+      height_mm: Number(els.rasterHeight.value) || 3200,
+      z0_mm: Number(els.rasterZ0.value) || 0,
+      image_path: r.imagePath,
+      image_width_mm: Math.round(r.origW * r.mmPerPx * 10) / 10,
+      place_reference_image: els.rasterPlaceRef.checked,
+      orient_faces: els.optOrient.checked,
+      color_by_role: els.optColor.checked
+    };
+  }
+
   function wireEvents() {
+    els.tabCad.addEventListener('click', function () {
+      switchTab('cad');
+    });
+    els.tabRaster.addEventListener('click', function () {
+      switchTab('raster');
+    });
+
     els.btnImport.addEventListener('click', function () {
       showFeedback(null, '');
       if (!callSketchUp('import_cad')) {
@@ -368,17 +706,109 @@
       });
     }
 
+    els.btnOpenRaster.addEventListener('click', function () {
+      showFeedback(null, '');
+      if (!callSketchUp('open_raster')) {
+        els.rasterFileFallback.click();
+      }
+    });
+
+    els.rasterFileFallback.addEventListener('change', function (e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        loadImageIntoRasterState({
+          kind: 'image',
+          file_name: file.name,
+          source_path: '',
+          image_path: '',
+          page_index: 0,
+          page_count: 1,
+          data_url: reader.result
+        });
+      };
+      reader.readAsDataURL(file);
+    });
+
+    els.btnPdfPrev.addEventListener('click', function () {
+      if (state.raster.pageIndex <= 0) return;
+      callSketchUp(
+        'load_pdf_page',
+        JSON.stringify({ source_path: state.raster.sourcePath, page_index: state.raster.pageIndex - 1 })
+      );
+    });
+
+    els.btnPdfNext.addEventListener('click', function () {
+      if (state.raster.pageIndex >= state.raster.pageCount - 1) return;
+      callSketchUp(
+        'load_pdf_page',
+        JSON.stringify({ source_path: state.raster.sourcePath, page_index: state.raster.pageIndex + 1 })
+      );
+    });
+
+    var pdfScaleBtns = document.querySelectorAll('[data-pdf-scale]');
+    for (var s = 0; s < pdfScaleBtns.length; s++) {
+      pdfScaleBtns[s].addEventListener('click', function (e) {
+        var denom = Number(e.currentTarget.dataset.pdfScale);
+        var r = state.raster;
+        if (!r.loaded || !r.pdfWidthMm) return;
+        r.mmPerPx = Math.round(((r.pdfWidthMm * denom) / r.origW) * 1000) / 1000;
+        els.rasterMmPerPx.value = String(r.mmPerPx);
+        updateRasterStats();
+        showFeedback('ok', 'Đã đặt tỉ lệ bản vẽ PDF 1:' + denom + ' (' + r.mmPerPx + ' mm/px).');
+      });
+    }
+
+    els.btnCalibrate.addEventListener('click', function () {
+      if (!state.raster.loaded) return;
+      setCalibrationMode(!state.raster.calibrating);
+    });
+
+    els.rasterCanvas.addEventListener('click', onRasterCanvasClick);
+
+    els.rasterMmPerPx.addEventListener('change', function () {
+      var val = Number(els.rasterMmPerPx.value);
+      if (Number.isFinite(val) && val > 0) {
+        state.raster.mmPerPx = val;
+        updateRasterStats();
+      } else {
+        els.rasterMmPerPx.value = String(state.raster.mmPerPx);
+      }
+    });
+
+    els.rasterThreshold.addEventListener('input', function () {
+      els.rasterThresholdVal.textContent = els.rasterThreshold.value;
+      analyzeRaster();
+    });
+
+    els.rasterDenoise.addEventListener('input', function () {
+      els.rasterDenoiseVal.textContent = els.rasterDenoise.value + ' px';
+      analyzeRaster();
+    });
+
+    els.rasterOrtho.addEventListener('change', analyzeRaster);
+
     els.btnBuild.addEventListener('click', function () {
       if (state.building) return;
       state.building = true;
       updateHeaderAndButtons();
       showFeedback(null, '');
 
-      var payload = JSON.stringify(collectPayload());
-      if (!callSketchUp('build_3d', payload)) {
-        state.building = false;
-        updateHeaderAndButtons();
-        showFeedback('warn', 'Hãy cài plugin vào SketchUp 2022 Pro để chạy dựng khối 3D thật.');
+      if (state.activeTab === 'cad') {
+        var cadPayload = JSON.stringify(collectCadPayload());
+        if (!callSketchUp('build_3d', cadPayload)) {
+          state.building = false;
+          updateHeaderAndButtons();
+          showFeedback('warn', 'Hãy cài plugin vào SketchUp 2022 Pro để chạy dựng khối 3D thật.');
+        }
+      } else {
+        var rasterPayload = JSON.stringify(collectRasterPayload());
+        if (!callSketchUp('build_from_raster', rasterPayload)) {
+          state.building = false;
+          updateHeaderAndButtons();
+          showFeedback('warn', 'Hãy cài plugin vào SketchUp 2022 Pro để dựng khối 3D từ ảnh/PDF.');
+        }
       }
     });
 
@@ -426,6 +856,14 @@
       }
     },
 
+    onRasterLoaded: function (data) {
+      if (!data || !data.ok) {
+        showFeedback('error', (data && data.error) || 'Không tải được file PDF/Ảnh.');
+        return;
+      }
+      loadImageIntoRasterState(data);
+    },
+
     onBuildResult: function (res) {
       state.building = false;
       if (!res || !res.ok) {
@@ -439,9 +877,10 @@
 
       var msg =
         'Đã tạo nhóm "' + res.group_name + '": ' +
-        res.groups_created + ' nhóm Tag, ' +
+        res.groups_created + ' nhóm, ' +
         res.solids_extruded + ' khối 3D' +
-        (res.gaps_closed > 0 ? ', đã nối ' + res.gaps_closed + ' khe hở' : '') + '.';
+        (res.gaps_closed > 0 ? ', đã nối ' + res.gaps_closed + ' khe hở' : '') +
+        (res.ref_placed ? ', kèm ảnh nền 2D đúng tỉ lệ' : '') + '.';
 
       if (res.warnings && res.warnings.length > 0) {
         msg += ' Lưu ý: ' + res.warnings.join(' ');
@@ -466,7 +905,6 @@
   function boot() {
     wireEvents();
     if (!callSketchUp('ready')) {
-      // Explicit preview state only when opened standalone outside SketchUp.
       window.Auto3D.onScanResult({
         ok: true,
         scope_used: 'selection',

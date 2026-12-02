@@ -131,6 +131,120 @@ body {
   flex-direction: column;
 }
 
+.mode-tabs {
+  display: flex;
+  background: var(--bg-band-head);
+  border-bottom: 1px solid var(--border-strong);
+  padding: 0 14px;
+  gap: 2px;
+}
+
+.mode-tab {
+  padding: 7px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--font-ui);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  margin-bottom: -1px;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.mode-tab:hover {
+  color: var(--ink-primary);
+}
+
+.mode-tab.is-active {
+  color: var(--ink-primary);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+.tab-panel {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.tab-panel[hidden] {
+  display: none;
+}
+
+.pdf-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pdf-pager[hidden] {
+  display: none;
+}
+
+.canvas-frame {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  overflow: hidden;
+  line-height: 0;
+}
+
+#raster-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 290px;
+  object-fit: contain;
+  cursor: default;
+}
+
+#raster-canvas.is-calibrating {
+  cursor: crosshair;
+}
+
+.raster-stats {
+  margin: 7px 0 8px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.cal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.slider-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 150px) minmax(0, 1fr) 48px;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.82rem;
+}
+
+.slider-row input[type="range"] {
+  width: 100%;
+  margin: 0;
+}
+
+.slider-val {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--ink-secondary);
+}
+
+.btn.is-active-tool {
+  border-color: var(--accent);
+  color: var(--accent-link);
+  font-weight: 600;
+}
+
 .band {
   padding: 12px 14px;
   border-bottom: 1px solid var(--border-subtle);
@@ -508,7 +622,8 @@ summary:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .btn {
+  .btn,
+  .mode-tab {
     transition: none;
   }
 }
