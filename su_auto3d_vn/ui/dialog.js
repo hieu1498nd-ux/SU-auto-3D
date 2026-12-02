@@ -23,7 +23,8 @@
     ignore: { height_mm: 0, z0_mm: 0, thickness_mm: 0 }
   };
 
-  var MAX_WORK_DIM = 900;
+  var MAX_WORK_DIM = 1400;
+  var MAX_SRC_DIM = 2400;
 
   var state = {
     activeTab: 'cad',
@@ -442,7 +443,7 @@
     if (!r.loaded || !r.workRgba || !window.Auto3DVectorizer) return;
 
     var mode = els.rasterMode.value || 'cad_outline';
-    var threshold = Number(els.rasterThreshold.value) || 175;
+    var threshold = Number(els.rasterThreshold.value) || 205;
     var sliderVal = Number(els.rasterDenoise.value) || 0;
     var ortho = els.rasterOrtho.checked;
     var scaleToOrig = r.origW / r.workW;
@@ -452,8 +453,8 @@
       threshold: threshold,
       denoiseRadius: sliderVal,
       maxWallPx: sliderVal,
-      minAreaPx: 45,
-      simplifyEps: 2.0,
+      minAreaPx: 25,
+      simplifyEps: 1.8,
       orthoSnap: ortho,
       scaleToOrig: scaleToOrig
     });
@@ -575,16 +576,27 @@
       r.origH = img.naturalHeight || img.height;
       r.lastDistPx = 0;
 
-      // Downsample onto an offscreen analysis canvas to keep vectorization fast.
-      var scale = Math.min(1, MAX_WORK_DIM / Math.max(r.origW, r.origH, 1));
-      r.workW = Math.max(1, Math.round(r.origW * scale));
-      r.workH = Math.max(1, Math.round(r.origH * scale));
+      // Use darkest-pixel min-pooling when downsampling so thin 1px CAD lines stay crisp black.
+      var maxOrig = Math.max(r.origW, r.origH, 1);
+      var srcScale = Math.min(1, MAX_SRC_DIM / maxOrig);
+      var srcW = Math.max(1, Math.round(r.origW * srcScale));
+      var srcH = Math.max(1, Math.round(r.origH * srcScale));
+      var workScale = Math.min(1, MAX_WORK_DIM / maxOrig);
+      r.workW = Math.max(1, Math.round(r.origW * workScale));
+      r.workH = Math.max(1, Math.round(r.origH * workScale));
+
       var off = document.createElement('canvas');
-      off.width = r.workW;
-      off.height = r.workH;
+      off.width = srcW;
+      off.height = srcH;
       var octx = off.getContext('2d');
-      octx.drawImage(img, 0, 0, r.workW, r.workH);
-      r.workRgba = octx.getImageData(0, 0, r.workW, r.workH).data;
+      octx.drawImage(img, 0, 0, srcW, srcH);
+      var srcRgba = octx.getImageData(0, 0, srcW, srcH).data;
+
+      if (srcW > r.workW || srcH > r.workH) {
+        r.workRgba = window.Auto3DVectorizer.downsampleMinLuma(srcRgba, srcW, srcH, r.workW, r.workH);
+      } else {
+        r.workRgba = srcRgba;
+      }
 
       // Default sensible scale: for architectural PDF use 1:100 paper scale; for image assume ~12 m width.
       if (r.pdfWidthMm && r.pdfWidthMm > 10) {

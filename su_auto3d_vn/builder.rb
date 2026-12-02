@@ -665,7 +665,29 @@ module Auto3DVN
     def self.add_clean_face(entities, pts)
       return nil if pts.length < 3
 
-      entities.add_face(pts)
+      face =
+        begin
+          entities.add_face(pts)
+        rescue StandardError
+          nil
+        end
+      return face if face && face.valid?
+
+      # Fallback for complex or self-touching floorplan loops: draw edges and let SketchUp split & face them.
+      pts.each_with_index do |p1, i|
+        p2 = pts[(i + 1) % pts.length]
+        next if p1.distance(p2) < MIN_EDGE_INCH
+
+        begin
+          entities.add_line(p1, p2)
+        rescue StandardError
+          next
+        end
+      end
+      entities.grep(Sketchup::Edge).each do |e|
+        e.find_faces if e.valid?
+      end
+      entities.grep(Sketchup::Face).find(&:valid?)
     rescue StandardError
       nil
     end

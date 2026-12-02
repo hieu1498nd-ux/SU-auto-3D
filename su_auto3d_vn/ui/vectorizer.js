@@ -54,6 +54,43 @@
     return out;
   }
 
+  // Downsample RGBA with darkest-pixel min-pooling so thin 1px CAD lines never blur into gray.
+  function downsampleMinLuma(rgba, srcW, srcH, dstW, dstH) {
+    var out = new Uint8ClampedArray(dstW * dstH * 4);
+    var scaleX = srcW / dstW;
+    var scaleY = srcH / dstH;
+
+    for (var dy = 0; dy < dstH; dy++) {
+      var sy0 = Math.floor(dy * scaleY);
+      var sy1 = Math.min(srcH, Math.max(sy0 + 1, Math.ceil((dy + 1) * scaleY)));
+      for (var dx = 0; dx < dstW; dx++) {
+        var sx0 = Math.floor(dx * scaleX);
+        var sx1 = Math.min(srcW, Math.max(sx0 + 1, Math.ceil((dx + 1) * scaleX)));
+
+        var minLuma = 255;
+        var hasOpaque = false;
+        for (var sy = sy0; sy < sy1; sy++) {
+          var rowOff = sy * srcW * 4;
+          for (var sx = sx0; sx < sx1; sx++) {
+            var p = rowOff + sx * 4;
+            if (rgba[p + 3] < 128) continue;
+            hasOpaque = true;
+            var luma = 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
+            if (luma < minLuma) minLuma = luma;
+          }
+        }
+
+        var dp = (dy * dstW + dx) * 4;
+        var val = hasOpaque ? Math.round(minLuma) : 255;
+        out[dp] = val;
+        out[dp + 1] = val;
+        out[dp + 2] = val;
+        out[dp + 3] = hasOpaque ? 255 : 0;
+      }
+    }
+    return out;
+  }
+
   function binarizeRgba(rgba, w, h, threshold) {
     var mask = new Uint8Array(w * h);
     for (var i = 0, p = 0; i < mask.length; i++, p += 4) {
@@ -68,13 +105,12 @@
     return mask;
   }
 
-  // Keep only pixels that lie on long horizontal or vertical straight strokes.
-  // Short strokes (text glyphs, dim numbers, axis circles, arrows) are discarded.
+  // Keep only pixels belonging to long horizontal or vertical straight strokes.
+  // Short strokes (text, numbers, axis bubbles, arrows) are filtered out.
   function keepLongOrthoLines(mask, w, h, minLen) {
     var horiz = new Uint8Array(w * h);
     var vert = new Uint8Array(w * h);
 
-    // Horizontal runs (tolerate 1px anti-alias gap).
     for (var y = 0; y < h; y++) {
       var row = y * w;
       var x = 0;
@@ -89,8 +125,8 @@
           if (mask[row + x] === 1) {
             gaps = 0;
             x++;
-          } else if (gaps === 0 && x + 1 < w && mask[row + x + 1] === 1) {
-            gaps = 1;
+          } else if (gaps < 2 && x + 1 < w && mask[row + x + 1] === 1) {
+            gaps++;
             x++;
           } else {
             break;
@@ -105,7 +141,6 @@
       }
     }
 
-    // Vertical runs (tolerate 1px anti-alias gap).
     for (var cx = 0; cx < w; cx++) {
       var cy = 0;
       while (cy < h) {
@@ -119,8 +154,8 @@
           if (mask[cy * w + cx] === 1) {
             vGaps = 0;
             cy++;
-          } else if (vGaps === 0 && cy + 1 < h && mask[(cy + 1) * w + cx] === 1) {
-            vGaps = 1;
+          } else if (vGaps < 2 && cy + 1 < h && mask[(cy + 1) * w + cx] === 1) {
+            vGaps++;
             cy++;
           } else {
             break;
@@ -139,15 +174,15 @@
   }
 
   // Fill hollow white cavities between two parallel wall lines (double-line CAD walls).
-  // Isolated single dimension/grid lines have no parallel twin within maxGap and are dropped.
+  // Preserves even thin 2-3px walls while dropping isolated single dimension lines and text.
   function fillDoubleLineWalls(mask, w, h, maxWallPx) {
-    var minLineLen = Math.max(12, Math.round(Math.min(w, h) * 0.025));
+    var minLineLen = Math.max(10, Math.round(Math.min(w, h) * 0.02));
     var lines = keepLongOrthoLines(mask, w, h, minLineLen);
     var horiz = lines.horiz;
     var vert = lines.vert;
     var filled = new Uint8Array(w * h);
 
-    // Bridge vertical gaps between pairs of horizontal wall lines.
+    // Bridge vertical gaps between parallel horizontal wall lines.
     for (var x = 0; x < w; x++) {
       var lastDark = -1;
       for (var y = 0; y < h; y++) {
@@ -165,7 +200,7 @@
       }
     }
 
-    // Bridge horizontal gaps between pairs of vertical wall lines.
+    // Bridge horizontal gaps between parallel vertical wall lines.
     for (var ry = 0; ry < h; ry++) {
       var rowOff = ry * w;
       var lastX = -1;
@@ -184,15 +219,25 @@
       }
     }
 
-    // Clean any residual 1px isolated spikes via 1px opening so only true solid wall bands remain.
-    var clean = morphStep(filled, w, h, 1, true);
-    clean = morphStep(clean, w, h, 1, false);
+    // Remove isolated 1px spurs without destroying thin 2px double-line walls.
+    var clean = new Uint8Array(w * h);
+    for (var py = 1; py < h - 1; py++) {
+      var pRow = py * w;
+      for (var px = 1; px < w - 1; px++) {
+        if (filled[pRow + px] === 0) continue;
+        var horizPair = filled[pRow + px - 1] | filled[pRow + px + 1];
+        var vertPair = filled[pRow - w + px] | filled[pRow + w + px];
+        if (horizPair && vertPair) {
+          clean[pRow + px] = 1;
+        }
+      }
+    }
     return clean;
   }
 
   // Keep long straight lines and thicken them into solid walls (for single-line sketch plans).
   function thickenSingleLineWalls(mask, w, h, radius) {
-    var minLineLen = Math.max(14, Math.round(Math.min(w, h) * 0.03));
+    var minLineLen = Math.max(12, Math.round(Math.min(w, h) * 0.025));
     var lines = keepLongOrthoLines(mask, w, h, minLineLen);
     var merged = new Uint8Array(w * h);
     for (var i = 0; i < merged.length; i++) {
@@ -412,11 +457,11 @@
   function extractWallPolygons(rgba, w, h, opts) {
     var cfg = opts || {};
     var mode = cfg.mode || 'solid_fill';
-    var threshold = cfg.threshold !== undefined ? cfg.threshold : 155;
+    var threshold = cfg.threshold !== undefined ? cfg.threshold : 205;
     var denoiseRadius = cfg.denoiseRadius !== undefined ? cfg.denoiseRadius : 2;
-    var maxWallPx = cfg.maxWallPx !== undefined ? cfg.maxWallPx : 16;
-    var minAreaPx = cfg.minAreaPx !== undefined ? cfg.minAreaPx : 45;
-    var simplifyEps = cfg.simplifyEps !== undefined ? cfg.simplifyEps : 2.0;
+    var maxWallPx = cfg.maxWallPx !== undefined ? cfg.maxWallPx : 14;
+    var minAreaPx = cfg.minAreaPx !== undefined ? cfg.minAreaPx : 30;
+    var simplifyEps = cfg.simplifyEps !== undefined ? cfg.simplifyEps : 1.8;
     var orthoSnap = cfg.orthoSnap !== undefined ? cfg.orthoSnap : true;
     var scaleToOrig = cfg.scaleToOrig || 1.0;
 
@@ -499,6 +544,7 @@
   }
 
   var api = {
+    downsampleMinLuma: downsampleMinLuma,
     extractWallPolygons: extractWallPolygons,
     toMillimeterPolygons: toMillimeterPolygons,
     signedArea: signedArea

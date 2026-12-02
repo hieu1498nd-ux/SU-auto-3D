@@ -6,7 +6,7 @@ require 'extensions.rb'
 module Auto3DVN
   EXTENSION_ID = 'su_auto3d_vn'
   EXTENSION_NAME = 'Dựng 3D từ 2D (Auto3D VN)'
-  EXTENSION_VERSION = '1.2.0'
+  EXTENSION_VERSION = '1.3.0'
 
   def self.reload_modules
     %w[scanner.rb builder.rb raster_loader.rb main.rb].each do |file|
